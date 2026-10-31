@@ -479,6 +479,29 @@ const App: React.FC = () => {
   // Helper for ID generation
   const generateId = () => `id_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
+  const syncBookingToSupabase = (b: Booking) => {
+    syncEntityToSupabase('activity_bookings', {
+      id: b.id,
+      item_id: b.itemId,
+      item_type: b.itemType,
+      item_name: b.itemName,
+      staff_id: b.staffId && b.staffId.trim() ? b.staffId : null,
+      booking_date: b.bookingDate,
+      customer_price: b.customerPrice,
+      number_of_people: b.numberOfPeople,
+      discount: b.discount || 0,
+      extras: b.extras || null,
+      extras_total: b.extrasTotal || 0,
+      payment_method: b.paymentMethod,
+      receipt_image: b.receiptImage || null,
+      fuel_cost: b.fuelCost || 0,
+      captain_cost: b.captainCost || 0,
+      item_cost: b.itemCost || 0,
+      employee_commission: b.employeeCommission || 0,
+      hostel_commission: b.hostelCommission || 0,
+    });
+  };
+
   // Booking Handler for Activity
   const handleBookActivity = (activityId: string, staffId: string, numberOfPeople: number, discount: number, extras: Omit<Extra, 'id' | 'commission'>[], paymentMethod: string, bookingDate: string, receiptImage?: string, fuelCost?: number, captainCost?: number, employeeCommission?: number) => {
     const activity = activities.find(a => a.id === activityId);
@@ -520,6 +543,7 @@ const App: React.FC = () => {
     };
 
     setBookings(prev => [...prev, newBooking]);
+    syncBookingToSupabase(newBooking);
     
     const staffMember = staff.find(s => s.id === staffId);
     const basePrice = activity.price * numberOfPeople;
@@ -561,6 +585,7 @@ const App: React.FC = () => {
     };
 
     setBookings(prev => [...prev, newBooking]);
+    syncBookingToSupabase(newBooking);
     
     const staffMember = staff.find(s => s.id === staffId);
     const finalPrice = trip.price * numberOfPeople;
@@ -588,6 +613,7 @@ const App: React.FC = () => {
         };
 
         setBookings(prev => [...prev, newBooking]);
+        syncBookingToSupabase(newBooking);
         
         const staffMember = staff.find(s => s.id === staffId);
         alert(`Private Tour booking confirmed by ${staffMember?.name}!\n\nBooking Date: ${bookingDate}\nType: ${tourType}\nFor: ${numberOfPeople} person(s)\nPrice: ${price} THB\nPayment Method: ${paymentMethod}\n\nFuel Cost: ${fuelCost || 0} THB\nCaptain Cost: ${captainCost || 0} THB\nHostel Commission: ${hostelCommission || 0} THB\nEmployee Commission: ${employeeCommission || 0} THB`);
@@ -622,6 +648,7 @@ const App: React.FC = () => {
             employeeCommission: totalEmployeeCommission,
         };
         setBookings(prev => [...prev, newBooking]);
+        syncBookingToSupabase(newBooking);
         const staffMember = staff.find(s => s.id === staffId);
         
         let alertMessage = `Sold ${itemName} for ${finalPrice} THB by ${staffMember?.name} on ${bookingDate}.`;
@@ -652,6 +679,7 @@ const App: React.FC = () => {
             employeeCommission: totalEmployeeCommission,
         };
         setBookings(prev => [...prev, newBooking]);
+        syncBookingToSupabase(newBooking);
         const staffMember = staff.find(s => s.id === staffId);
         alert(`Taxi Boat (${taxiOption.name}) booked for ${numberOfPeople} person(s) at ${taxiOption.price * numberOfPeople} THB by ${staffMember?.name} on ${bookingDate}.\nEmployee Commission: ${totalEmployeeCommission || 0} THB`);
     };
@@ -659,10 +687,12 @@ const App: React.FC = () => {
     // CRUD Handlers for Bookings
     const handleUpdateBooking = (updatedBooking: Booking) => {
         setBookings(bookings.map(b => b.id === updatedBooking.id ? updatedBooking : b));
+        syncBookingToSupabase(updatedBooking);
     };
 
     const handleDeleteBooking = (bookingId: string) => {
         setBookings(bookings.filter(b => b.id !== bookingId));
+        deleteEntityFromSupabase('activity_bookings', bookingId);
     };
 
 
@@ -1025,30 +1055,116 @@ const App: React.FC = () => {
   };
 
   // CRUD Handlers for Speed Boat Trips
-  const handleAddSpeedBoatTrip = (newTrip: Omit<SpeedBoatTrip, 'id'>) => setSpeedBoatTrips([...speedBoatTrips, { ...newTrip, id: generateId() }]);
-  const handleUpdateSpeedBoatTrip = (updatedTrip: SpeedBoatTrip) => setSpeedBoatTrips(speedBoatTrips.map(t => t.id === updatedTrip.id ? updatedTrip : t));
-  const handleDeleteSpeedBoatTrip = (tripId: string) => setSpeedBoatTrips(speedBoatTrips.filter(t => t.id !== tripId));
+  const handleAddSpeedBoatTrip = (newTrip: Omit<SpeedBoatTrip, 'id'>) => {
+    const item = { ...newTrip, id: generateId() };
+    setSpeedBoatTrips(prev => [...prev, item]);
+    syncEntityToSupabase('speedboat_trips', {
+      id: item.id,
+      route: item.route,
+      company: item.company,
+      price: item.price,
+      cost: item.cost,
+      commission: item.commission || 0,
+    });
+  };
+  const handleUpdateSpeedBoatTrip = (updatedTrip: SpeedBoatTrip) => {
+    setSpeedBoatTrips(prev => prev.map(t => t.id === updatedTrip.id ? updatedTrip : t));
+    syncEntityToSupabase('speedboat_trips', {
+      id: updatedTrip.id,
+      route: updatedTrip.route,
+      company: updatedTrip.company,
+      price: updatedTrip.price,
+      cost: updatedTrip.cost,
+      commission: updatedTrip.commission || 0,
+    });
+  };
+  const handleDeleteSpeedBoatTrip = (tripId: string) => {
+    setSpeedBoatTrips(prev => prev.filter(t => t.id !== tripId));
+    deleteEntityFromSupabase('speedboat_trips', tripId);
+  };
 
   // CRUD Handlers for Activities
-  const handleAddActivity = (newActivity: Omit<Activity, 'id'>) => setActivities([...activities, { ...newActivity, id: generateId() }]);
-  const handleUpdateActivity = (updatedActivity: Activity) => {
-      setActivities(activities.map(a => a.id === updatedActivity.id ? updatedActivity : a));
+  const handleAddActivity = (newActivity: Omit<Activity, 'id'>) => {
+    const item = { ...newActivity, id: generateId() };
+    setActivities(prev => [...prev, item]);
+    syncEntityToSupabase('activities', {
+      id: item.id,
+      name: item.name,
+      description: item.description || '',
+      price: item.price,
+      image_url: item.imageUrl || '',
+      commission: item.commission || 0,
+      type: item.type || 'Internal',
+      company_cost: item.companyCost || 0,
+    });
   };
-  const handleDeleteActivity = (activityId: string) => setActivities(activities.filter(a => a.id !== activityId));
+  const handleUpdateActivity = (updatedActivity: Activity) => {
+    setActivities(prev => prev.map(a => a.id === updatedActivity.id ? updatedActivity : a));
+    syncEntityToSupabase('activities', {
+      id: updatedActivity.id,
+      name: updatedActivity.name,
+      description: updatedActivity.description || '',
+      price: updatedActivity.price,
+      image_url: updatedActivity.imageUrl || '',
+      commission: updatedActivity.commission || 0,
+      type: updatedActivity.type || 'Internal',
+      company_cost: updatedActivity.companyCost || 0,
+    });
+  };
+  const handleDeleteActivity = (activityId: string) => {
+    setActivities(prev => prev.filter(a => a.id !== activityId));
+    deleteEntityFromSupabase('activities', activityId);
+  };
 
   // CRUD Handlers for Taxi Boat Options
-  const handleAddTaxiBoatOption = (newOption: Omit<TaxiBoatOption, 'id'>) => setTaxiBoatOptions([...taxiBoatOptions, { ...newOption, id: generateId() }]);
-  const handleUpdateTaxiBoatOption = (updatedOption: TaxiBoatOption) => {
-      setTaxiBoatOptions(taxiBoatOptions.map(o => o.id === updatedOption.id ? updatedOption : o));
+  const handleAddTaxiBoatOption = (newOption: Omit<TaxiBoatOption, 'id'>) => {
+    const item = { ...newOption, id: generateId() };
+    setTaxiBoatOptions(prev => [...prev, item]);
+    syncEntityToSupabase('taxi_boat_options', {
+      id: item.id,
+      name: item.name,
+      price: item.price,
+      commission: item.commission || 0,
+    });
   };
-  const handleDeleteTaxiBoatOption = (optionId: string) => setTaxiBoatOptions(taxiBoatOptions.filter(o => o.id !== optionId));
+  const handleUpdateTaxiBoatOption = (updatedOption: TaxiBoatOption) => {
+    setTaxiBoatOptions(prev => prev.map(o => o.id === updatedOption.id ? updatedOption : o));
+    syncEntityToSupabase('taxi_boat_options', {
+      id: updatedOption.id,
+      name: updatedOption.name,
+      price: updatedOption.price,
+      commission: updatedOption.commission || 0,
+    });
+  };
+  const handleDeleteTaxiBoatOption = (optionId: string) => {
+    setTaxiBoatOptions(prev => prev.filter(o => o.id !== optionId));
+    deleteEntityFromSupabase('taxi_boat_options', optionId);
+  };
   
   // CRUD Handlers for Extras
-  const handleAddExtra = (newExtra: Omit<Extra, 'id'>) => setExtras([...extras, { ...newExtra, id: generateId() }]);
-  const handleUpdateExtra = (updatedExtra: Extra) => {
-      setExtras(extras.map(e => e.id === updatedExtra.id ? updatedExtra : e));
+  const handleAddExtra = (newExtra: Omit<Extra, 'id'>) => {
+    const item = { ...newExtra, id: generateId() };
+    setExtras(prev => [...prev, item]);
+    syncEntityToSupabase('extras', {
+      id: item.id,
+      name: item.name,
+      price: item.price,
+      commission: item.commission || 0,
+    });
   };
-  const handleDeleteExtra = (extraId: string) => setExtras(extras.filter(e => e.id !== extraId));
+  const handleUpdateExtra = (updatedExtra: Extra) => {
+    setExtras(prev => prev.map(e => e.id === updatedExtra.id ? updatedExtra : e));
+    syncEntityToSupabase('extras', {
+      id: updatedExtra.id,
+      name: updatedExtra.name,
+      price: updatedExtra.price,
+      commission: updatedExtra.commission || 0,
+    });
+  };
+  const handleDeleteExtra = (extraId: string) => {
+    setExtras(prev => prev.filter(e => e.id !== extraId));
+    deleteEntityFromSupabase('extras', extraId);
+  };
   
   // CRUD Handlers for Payment Types
   const handleAddPaymentType = (newType: Omit<PaymentType, 'id'>) => setPaymentTypes([...paymentTypes, { ...newType, id: generateId() }]);

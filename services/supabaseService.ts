@@ -521,6 +521,17 @@ export async function syncEntityToSupabase(tableName: string, record: Record<str
   try {
     const { error } = await client.from(tableName).upsert(record);
     if (error) {
+      // If foreign key constraint failed (PostgreSQL 23503), retry without invalid foreign references
+      if (error.code === '23503') {
+        const fallback = { ...record };
+        if ('staff_id' in fallback) fallback.staff_id = null;
+        if ('room_id' in fallback) fallback.room_id = null;
+        if ('assigned_to' in fallback) fallback.assigned_to = null;
+        const retry = await client.from(tableName).upsert(fallback);
+        if (!retry.error) {
+          return true;
+        }
+      }
       console.warn(`Supabase upsert to ${tableName} failed:`, error.message);
       return false;
     }

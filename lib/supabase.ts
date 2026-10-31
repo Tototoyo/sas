@@ -23,6 +23,16 @@ export function getSupabaseConfig(): SupabaseConfig {
     (typeof process !== 'undefined' && process.env ? (process.env.SUPABASE_ANON_KEY || (process.env as any).VITE_SUPABASE_ANON_KEY) : undefined)
   )?.trim();
 
+  // Prioritize environment variables from Vercel/Vite
+  if (envUrl && envKey && !envUrl.includes('your-project.supabase.co')) {
+    return {
+      url: envUrl,
+      anonKey: envKey,
+      isConfigured: true,
+      source: 'env',
+    };
+  }
+
   const customUrl = localStorage.getItem(STORAGE_KEY_URL)?.trim();
   const customKey = localStorage.getItem(STORAGE_KEY_KEY)?.trim();
 
@@ -32,15 +42,6 @@ export function getSupabaseConfig(): SupabaseConfig {
       anonKey: customKey,
       isConfigured: true,
       source: 'custom',
-    };
-  }
-
-  if (envUrl && envKey && !envUrl.includes('your-project.supabase.co')) {
-    return {
-      url: envUrl,
-      anonKey: envKey,
-      isConfigured: true,
-      source: 'env',
     };
   }
 
