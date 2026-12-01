@@ -442,26 +442,28 @@ const App: React.FC = () => {
     try {
       const data = await fetchAllFromSupabase();
       if (data) {
-        setStaff(data.staff || []);
-        setShifts(data.shifts || []);
-        setTasks(data.tasks || []);
-        setAbsences(data.absences || []);
-        setSalaryAdvances(data.salaryAdvances || []);
-        setBonuses(data.bonuses || []);
-        setRooms(data.rooms || []);
-        setAssets(data.assets || []);
-        setWalkInGuests(data.walkInGuests || []);
-        setAccommodationBookings(data.accommodationBookings || []);
-        setActivities(data.activities || []);
-        setSpeedBoatTrips(data.speedBoatTrips || []);
-        setTaxiBoatOptions(data.taxiBoatOptions || []);
-        setExtras(data.extras || []);
-        setBookings(data.bookings || []);
-        setUtilityRecords(data.utilityRecords || []);
-        setExternalSales(data.externalSales || []);
-        setPlatformPayments(data.platformPayments || []);
-        setUtilityCategories(data.utilityCategories || []);
-        setPaymentTypes(data.paymentTypes || []);
+        // Keep the app's built-in starting options when a table has not been
+        // seeded yet. A non-empty Supabase table remains the source of truth.
+        if (data.staff?.length) setStaff(data.staff);
+        if (data.shifts?.length) setShifts(data.shifts);
+        if (data.tasks?.length) setTasks(data.tasks);
+        if (data.absences?.length) setAbsences(data.absences);
+        if (data.salaryAdvances?.length) setSalaryAdvances(data.salaryAdvances);
+        if (data.bonuses?.length) setBonuses(data.bonuses);
+        if (data.rooms?.length) setRooms(data.rooms);
+        if (data.assets?.length) setAssets(data.assets);
+        if (data.walkInGuests?.length) setWalkInGuests(data.walkInGuests);
+        if (data.accommodationBookings?.length) setAccommodationBookings(data.accommodationBookings);
+        if (data.activities?.length) setActivities(data.activities);
+        if (data.speedBoatTrips?.length) setSpeedBoatTrips(data.speedBoatTrips);
+        if (data.taxiBoatOptions?.length) setTaxiBoatOptions(data.taxiBoatOptions);
+        if (data.extras?.length) setExtras(data.extras);
+        if (data.bookings?.length) setBookings(data.bookings);
+        if (data.utilityRecords?.length) setUtilityRecords(data.utilityRecords);
+        if (data.externalSales?.length) setExternalSales(data.externalSales);
+        if (data.platformPayments?.length) setPlatformPayments(data.platformPayments);
+        if (data.utilityCategories?.length) setUtilityCategories(data.utilityCategories);
+        if (data.paymentTypes?.length) setPaymentTypes(data.paymentTypes);
         if (data.adminMasterPassword) setAdminMasterPassword(data.adminMasterPassword);
       }
     } catch (err) {
