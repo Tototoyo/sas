@@ -1,4 +1,4 @@
-import { getServiceClient, HOSTEL_MEDIA_BUCKET, readSession } from '../server/shared';
+import { getServiceClient, HOSTEL_MEDIA_BUCKET, readSession } from '../server/shared.js';
 
 const ALLOWED_PATH = /^(activity_bookings\/[a-f0-9]{64}\/receipt_image|utility_records\/[a-f0-9]{64}\/bill_image)$/;
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { APP_TABLES, canWrite, checkSameOrigin, getServiceClient, HOSTEL_MEDIA_BUCKET, isAllowedTable, readSession, STAFF_READABLE_TABLES, type AppTable } from '../server/shared';
+import { APP_TABLES, canWrite, checkSameOrigin, getServiceClient, HOSTEL_MEDIA_BUCKET, isAllowedTable, readSession, STAFF_READABLE_TABLES, type AppTable } from '../server/shared.js';
 
 const PAGE_SIZE = 500;
 const MEDIA_COLUMN: Partial<Record<AppTable, string>> = {

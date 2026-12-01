@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { createSessionCookie, clearSessionCookie, getServiceClient, checkSameOrigin, readSession, type AppSession } from '../server/shared';
+import { createSessionCookie, clearSessionCookie, getServiceClient, checkSameOrigin, readSession, type AppSession } from '../server/shared.js';
 
 function bodyOf(req: any): Record<string, any> {
   if (req.body && typeof req.body === 'object') return req.body;
