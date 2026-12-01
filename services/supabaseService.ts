@@ -18,6 +18,7 @@ import type {
   UtilityRecord,
   ExternalSale,
   PlatformPayment,
+  Asset,
 } from '../types';
 
 export interface AllHostelData {
@@ -36,13 +37,18 @@ export interface AllHostelData {
   extras: Extra[];
   bookings: Booking[];
   utilityRecords: UtilityRecord[];
+  utilityCategories: string[];
+  paymentTypes: { id: string; name: string }[];
   externalSales: ExternalSale[];
   platformPayments: PlatformPayment[];
+  assets: Asset[];
   adminMasterPassword?: string;
 }
 
 export const SUPABASE_SQL_SCHEMA = `-- The Hideaway: Complete PostgreSQL Schema for Supabase
--- Run this script once in your Supabase SQL Editor (SQL Editor -> New Query -> Run)
+-- Initial setup for a new Supabase project. For an existing project, apply the
+-- additive SQL files in supabase/migrations; CREATE TABLE IF NOT EXISTS does
+-- not change columns on tables that already exist.
 
 -- 1. System Configuration & Master Access
 CREATE TABLE IF NOT EXISTS system_config (
@@ -122,7 +128,21 @@ CREATE TABLE IF NOT EXISTS rooms (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+-- Asset Inventory records managed by the app.
+CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    location TEXT NOT NULL,
+    purchase_date DATE NOT NULL,
+    warranty DATE,
+    supplier TEXT NOT NULL,
+    condition TEXT NOT NULL DEFAULT 'Good',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS beds (
+    -- Compatibility table only; current app bed records are stored in rooms.beds JSONB.
     id TEXT PRIMARY KEY,
     room_id TEXT REFERENCES rooms(id) ON DELETE CASCADE,
     number INTEGER NOT NULL,
@@ -209,7 +229,7 @@ CREATE TABLE IF NOT EXISTS activity_bookings (
     extras JSONB,
     extras_total NUMERIC DEFAULT 0,
     payment_method TEXT NOT NULL,
-    receipt_image TEXT,
+    receipt_image TEXT, -- Current app stores the uploaded image data URL here.
     fuel_cost NUMERIC DEFAULT 0,
     captain_cost NUMERIC DEFAULT 0,
     item_cost NUMERIC DEFAULT 0,
@@ -224,8 +244,17 @@ CREATE TABLE IF NOT EXISTS utility_records (
     utility_type TEXT NOT NULL,
     date DATE NOT NULL,
     cost NUMERIC NOT NULL,
-    bill_image TEXT,
+    bill_image TEXT, -- Current app stores the uploaded image data URL here.
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS utility_categories (
+    name TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS payment_types (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS external_sales (
@@ -252,7 +281,7 @@ CREATE TABLE IF NOT EXISTS platform_payments (
 export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | null> {
   const client = getSupabaseClient();
   if (!client) {
-    return null;
+    throw new Error('Supabase is configured but the client could not be initialized. Check the project URL and anon key.');
   }
 
   try {
@@ -264,6 +293,7 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       advancesRes,
       bonusesRes,
       roomsRes,
+      assetsRes,
       walkInRes,
       accommodationRes,
       activitiesRes,
@@ -274,6 +304,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       utilitiesRes,
       externalSalesRes,
       platformPaymentsRes,
+      utilityCategoriesRes,
+      paymentTypesRes,
       configRes,
     ] = await Promise.all([
       client.from('staff_members').select('*'),
@@ -283,6 +315,7 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       client.from('staff_advances').select('*'),
       client.from('staff_bonuses').select('*'),
       client.from('rooms').select('*'),
+      client.from('assets').select('*'),
       client.from('walk_in_guests').select('*'),
       client.from('accommodation_bookings').select('*'),
       client.from('activities').select('*'),
@@ -293,13 +326,29 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       client.from('utility_records').select('*'),
       client.from('external_sales').select('*'),
       client.from('platform_payments').select('*'),
+      client.from('utility_categories').select('*'),
+      client.from('payment_types').select('*'),
       client.from('system_config').select('*'),
     ]);
 
+    const queryResults = [
+      ['staff_members', staffRes], ['staff_shifts', shiftsRes], ['staff_tasks', tasksRes],
+      ['staff_absences', absencesRes], ['staff_advances', advancesRes], ['staff_bonuses', bonusesRes],
+      ['rooms', roomsRes], ['assets', assetsRes], ['walk_in_guests', walkInRes], ['accommodation_bookings', accommodationRes],
+      ['activities', activitiesRes], ['speedboat_trips', speedboatRes], ['taxi_boat_options', taxiRes],
+      ['extras', extrasRes], ['activity_bookings', bookingsRes], ['utility_records', utilitiesRes],
+      ['external_sales', externalSalesRes], ['platform_payments', platformPaymentsRes],
+      ['utility_categories', utilityCategoriesRes], ['payment_types', paymentTypesRes], ['system_config', configRes],
+    ] as const;
+    const failedQuery = queryResults.find(([, response]) => response.error);
+    if (failedQuery) {
+      throw new Error(`Could not load ${failedQuery[0]}: ${failedQuery[1].error?.message || 'Unknown database error'}`);
+    }
+
     const result: Partial<AllHostelData> = {};
 
-    if (staffRes.data && staffRes.data.length > 0) {
-      result.staff = staffRes.data.map((s: any) => ({
+    {
+      result.staff = (staffRes.data || []).map((s: any) => ({
         id: s.id,
         name: s.name,
         role: s.role,
@@ -311,8 +360,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (shiftsRes.data && shiftsRes.data.length > 0) {
-      result.shifts = shiftsRes.data.map((sh: any) => ({
+    {
+      result.shifts = (shiftsRes.data || []).map((sh: any) => ({
         id: sh.id,
         date: sh.date,
         staffName: sh.staff_name,
@@ -321,8 +370,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (tasksRes.data && tasksRes.data.length > 0) {
-      result.tasks = tasksRes.data.map((t: any) => ({
+    {
+      result.tasks = (tasksRes.data || []).map((t: any) => ({
         id: t.id,
         description: t.description,
         assignedTo: t.assigned_to || '',
@@ -331,8 +380,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (absencesRes.data && absencesRes.data.length > 0) {
-      result.absences = absencesRes.data.map((a: any) => ({
+    {
+      result.absences = (absencesRes.data || []).map((a: any) => ({
         id: a.id,
         staffId: a.staff_id,
         date: a.date,
@@ -340,8 +389,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (advancesRes.data && advancesRes.data.length > 0) {
-      result.salaryAdvances = advancesRes.data.map((adv: any) => ({
+    {
+      result.salaryAdvances = (advancesRes.data || []).map((adv: any) => ({
         id: adv.id,
         staffId: adv.staff_id,
         date: adv.date,
@@ -350,8 +399,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (bonusesRes.data && bonusesRes.data.length > 0) {
-      result.bonuses = bonusesRes.data.map((b: any) => ({
+    {
+      result.bonuses = (bonusesRes.data || []).map((b: any) => ({
         id: b.id,
         staffId: b.staff_id,
         date: b.date,
@@ -360,8 +409,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (roomsRes.data && roomsRes.data.length > 0) {
-      result.rooms = roomsRes.data.map((r: any) => ({
+    {
+      result.rooms = (roomsRes.data || []).map((r: any) => ({
         id: r.id,
         name: r.name,
         condition: r.condition,
@@ -370,8 +419,19 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (walkInRes.data && walkInRes.data.length > 0) {
-      result.walkInGuests = walkInRes.data.map((w: any) => ({
+    result.assets = (assetsRes.data || []).map((asset: any) => ({
+      id: asset.id,
+      name: asset.name,
+      type: asset.type,
+      location: asset.location,
+      purchaseDate: asset.purchase_date,
+      warranty: asset.warranty || '',
+      supplier: asset.supplier,
+      condition: asset.condition,
+    }));
+
+    {
+      result.walkInGuests = (walkInRes.data || []).map((w: any) => ({
         id: w.id,
         guestName: w.guest_name,
         roomId: w.room_id || '',
@@ -388,8 +448,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (accommodationRes.data && accommodationRes.data.length > 0) {
-      result.accommodationBookings = accommodationRes.data.map((ab: any) => ({
+    {
+      result.accommodationBookings = (accommodationRes.data || []).map((ab: any) => ({
         id: ab.id,
         guestName: ab.guest_name,
         platform: ab.platform,
@@ -403,8 +463,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (activitiesRes.data && activitiesRes.data.length > 0) {
-      result.activities = activitiesRes.data.map((act: any) => ({
+    {
+      result.activities = (activitiesRes.data || []).map((act: any) => ({
         id: act.id,
         name: act.name,
         description: act.description || '',
@@ -416,8 +476,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (speedboatRes.data && speedboatRes.data.length > 0) {
-      result.speedBoatTrips = speedboatRes.data.map((sb: any) => ({
+    {
+      result.speedBoatTrips = (speedboatRes.data || []).map((sb: any) => ({
         id: sb.id,
         route: sb.route,
         company: sb.company,
@@ -427,8 +487,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (taxiRes.data && taxiRes.data.length > 0) {
-      result.taxiBoatOptions = taxiRes.data.map((tx: any) => ({
+    {
+      result.taxiBoatOptions = (taxiRes.data || []).map((tx: any) => ({
         id: tx.id,
         name: tx.name,
         price: Number(tx.price) || 0,
@@ -436,8 +496,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (extrasRes.data && extrasRes.data.length > 0) {
-      result.extras = extrasRes.data.map((ex: any) => ({
+    {
+      result.extras = (extrasRes.data || []).map((ex: any) => ({
         id: ex.id,
         name: ex.name,
         price: Number(ex.price) || 0,
@@ -445,8 +505,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (bookingsRes.data && bookingsRes.data.length > 0) {
-      result.bookings = bookingsRes.data.map((bk: any) => ({
+    {
+      result.bookings = (bookingsRes.data || []).map((bk: any) => ({
         id: bk.id,
         itemId: bk.item_id,
         itemType: bk.item_type,
@@ -468,8 +528,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (utilitiesRes.data && utilitiesRes.data.length > 0) {
-      result.utilityRecords = utilitiesRes.data.map((u: any) => ({
+    {
+      result.utilityRecords = (utilitiesRes.data || []).map((u: any) => ({
         id: u.id,
         utilityType: u.utility_type,
         date: u.date,
@@ -478,8 +538,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (externalSalesRes.data && externalSalesRes.data.length > 0) {
-      result.externalSales = externalSalesRes.data.map((es: any) => ({
+    {
+      result.externalSales = (externalSalesRes.data || []).map((es: any) => ({
         id: es.id,
         date: es.date,
         amount: Number(es.amount) || 0,
@@ -487,8 +547,8 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (platformPaymentsRes.data && platformPaymentsRes.data.length > 0) {
-      result.platformPayments = platformPaymentsRes.data.map((pp: any) => ({
+    {
+      result.platformPayments = (platformPaymentsRes.data || []).map((pp: any) => ({
         id: pp.id,
         date: pp.date,
         platform: pp.platform,
@@ -497,8 +557,11 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
       }));
     }
 
-    if (configRes.data && configRes.data.length > 0) {
-      const passConfig = configRes.data.find((c: any) => c.key === 'admin_master_password');
+    result.utilityCategories = (utilityCategoriesRes.data || []).map((category: any) => category.name);
+    result.paymentTypes = (paymentTypesRes.data || []).map((type: any) => ({ id: type.id, name: type.name }));
+
+    {
+      const passConfig = (configRes.data || []).find((c: any) => c.key === 'admin_master_password');
       if (passConfig && typeof passConfig.value === 'string') {
         result.adminMasterPassword = passConfig.value;
       }
@@ -507,7 +570,7 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
     return result;
   } catch (error) {
     console.error('Error fetching data from Supabase:', error);
-    return null;
+    throw error;
   }
 }
 
@@ -516,7 +579,10 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
  */
 export async function syncEntityToSupabase(tableName: string, record: Record<string, any>): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client) {
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: 'Supabase is not configured; this change was not saved to the database.' }));
+    return false;
+  }
 
   try {
     const { error } = await client.from(tableName).upsert(record);
@@ -533,11 +599,13 @@ export async function syncEntityToSupabase(tableName: string, record: Record<str
         }
       }
       console.warn(`Supabase upsert to ${tableName} failed:`, error.message);
+      window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not save ${tableName}: ${error.message}` }));
       return false;
     }
     return true;
   } catch (err) {
     console.warn(`Supabase upsert error on ${tableName}:`, err);
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not save ${tableName}. Check your connection.` }));
     return false;
   }
 }
@@ -545,19 +613,24 @@ export async function syncEntityToSupabase(tableName: string, record: Record<str
 /**
  * Background entity deletion from Supabase
  */
-export async function deleteEntityFromSupabase(tableName: string, id: string): Promise<boolean> {
+export async function deleteEntityFromSupabase(tableName: string, id: string, keyColumn = 'id'): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client) {
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: 'Supabase is not configured; this deletion was not saved to the database.' }));
+    return false;
+  }
 
   try {
-    const { error } = await client.from(tableName).delete().eq('id', id);
+    const { error } = await client.from(tableName).delete().eq(keyColumn, id);
     if (error) {
       console.warn(`Supabase delete from ${tableName} failed:`, error.message);
+      window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not delete from ${tableName}: ${error.message}` }));
       return false;
     }
     return true;
   } catch (err) {
     console.warn(`Supabase delete error on ${tableName}:`, err);
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not delete from ${tableName}. Check your connection.` }));
     return false;
   }
 }
@@ -575,6 +648,10 @@ export async function seedAllLocalDataToSupabase(
 
   try {
     const counts: Record<string, number> = {};
+    const writeRows = async (table: string, rows: Record<string, any>[]) => {
+      const { error } = await client.from(table).upsert(rows);
+      if (error) throw new Error(`${table} upload failed: ${error.message}`);
+    };
 
     // 1. Staff Members
     if (data.staff.length > 0) {
@@ -588,8 +665,7 @@ export async function seedAllLocalDataToSupabase(
         login_id: s.loginId || s.employeeId.toLowerCase(),
         password: s.password || 'staff123',
       }));
-      const { error } = await client.from('staff_members').upsert(staffRows);
-      if (error) throw new Error(`Staff upload: ${error.message}`);
+      await writeRows('staff_members', staffRows);
       counts.staff = staffRows.length;
     }
 
@@ -602,7 +678,7 @@ export async function seedAllLocalDataToSupabase(
         start_time: sh.startTime,
         end_time: sh.endTime,
       }));
-      await client.from('staff_shifts').upsert(shiftRows);
+      await writeRows('staff_shifts', shiftRows);
       counts.shifts = shiftRows.length;
     }
 
@@ -615,7 +691,7 @@ export async function seedAllLocalDataToSupabase(
         due_date: t.dueDate,
         status: t.status,
       }));
-      await client.from('staff_tasks').upsert(taskRows);
+      await writeRows('staff_tasks', taskRows);
       counts.tasks = taskRows.length;
     }
 
@@ -627,7 +703,7 @@ export async function seedAllLocalDataToSupabase(
         date: a.date,
         reason: a.reason || null,
       }));
-      await client.from('staff_absences').upsert(absenceRows);
+      await writeRows('staff_absences', absenceRows);
       counts.absences = absenceRows.length;
     }
 
@@ -640,7 +716,7 @@ export async function seedAllLocalDataToSupabase(
         amount: adv.amount,
         reason: adv.reason || null,
       }));
-      await client.from('staff_advances').upsert(advanceRows);
+      await writeRows('staff_advances', advanceRows);
       counts.salaryAdvances = advanceRows.length;
     }
 
@@ -653,7 +729,7 @@ export async function seedAllLocalDataToSupabase(
         amount: b.amount,
         reason: b.reason || null,
       }));
-      await client.from('staff_bonuses').upsert(bonusRows);
+      await writeRows('staff_bonuses', bonusRows);
       counts.bonuses = bonusRows.length;
     }
 
@@ -666,9 +742,23 @@ export async function seedAllLocalDataToSupabase(
         maintenance_notes: r.maintenanceNotes || '',
         beds: r.beds,
       }));
-      const { error } = await client.from('rooms').upsert(roomRows);
-      if (error) throw new Error(`Rooms upload: ${error.message}`);
+      await writeRows('rooms', roomRows);
       counts.rooms = roomRows.length;
+    }
+
+    if (data.assets.length > 0) {
+      const assetRows = data.assets.map(asset => ({
+        id: asset.id,
+        name: asset.name,
+        type: asset.type,
+        location: asset.location,
+        purchase_date: asset.purchaseDate,
+        warranty: asset.warranty || null,
+        supplier: asset.supplier,
+        condition: asset.condition,
+      }));
+      await writeRows('assets', assetRows);
+      counts.assets = assetRows.length;
     }
 
     // 8. Walk-in Guests
@@ -688,8 +778,7 @@ export async function seedAllLocalDataToSupabase(
         notes: w.notes || null,
         status: w.status,
       }));
-      const { error } = await client.from('walk_in_guests').upsert(walkInRows);
-      if (error) throw new Error(`Walk-ins upload: ${error.message}`);
+      await writeRows('walk_in_guests', walkInRows);
       counts.walkInGuests = walkInRows.length;
     }
 
@@ -701,14 +790,13 @@ export async function seedAllLocalDataToSupabase(
         platform: ab.platform,
         room_id: ab.roomId || null,
         bed_number: ab.bedNumber || null,
-        check_in_date: ab.check_in_date || ab.checkInDate,
+        check_in_date: ab.checkInDate,
         number_of_nights: ab.numberOfNights,
         total_price: ab.totalPrice,
         amount_paid: ab.amountPaid,
         status: ab.status,
       }));
-      const { error } = await client.from('accommodation_bookings').upsert(bookingRows);
-      if (error) throw new Error(`Online bookings upload: ${error.message}`);
+      await writeRows('accommodation_bookings', bookingRows);
       counts.accommodationBookings = bookingRows.length;
     }
 
@@ -724,7 +812,7 @@ export async function seedAllLocalDataToSupabase(
         type: a.type || 'Internal',
         company_cost: a.companyCost || 0,
       }));
-      await client.from('activities').upsert(actRows);
+      await writeRows('activities', actRows);
       counts.activities = actRows.length;
     }
 
@@ -738,7 +826,7 @@ export async function seedAllLocalDataToSupabase(
         cost: sb.cost,
         commission: sb.commission || 0,
       }));
-      await client.from('speedboat_trips').upsert(sbRows);
+      await writeRows('speedboat_trips', sbRows);
       counts.speedBoatTrips = sbRows.length;
     }
 
@@ -750,7 +838,7 @@ export async function seedAllLocalDataToSupabase(
         price: tx.price,
         commission: tx.commission || 0,
       }));
-      await client.from('taxi_boat_options').upsert(taxiRows);
+      await writeRows('taxi_boat_options', taxiRows);
       counts.taxiBoatOptions = taxiRows.length;
     }
 
@@ -762,7 +850,7 @@ export async function seedAllLocalDataToSupabase(
         price: ex.price,
         commission: ex.commission || 0,
       }));
-      await client.from('extras').upsert(extraRows);
+      await writeRows('extras', extraRows);
       counts.extras = extraRows.length;
     }
 
@@ -788,7 +876,7 @@ export async function seedAllLocalDataToSupabase(
         employee_commission: b.employeeCommission || 0,
         hostel_commission: b.hostelCommission || 0,
       }));
-      await client.from('activity_bookings').upsert(bRows);
+      await writeRows('activity_bookings', bRows);
       counts.activityBookings = bRows.length;
     }
 
@@ -801,7 +889,7 @@ export async function seedAllLocalDataToSupabase(
         cost: u.cost,
         bill_image: u.billImage || null,
       }));
-      await client.from('utility_records').upsert(utilRows);
+      await writeRows('utility_records', utilRows);
       counts.utilityRecords = utilRows.length;
     }
 
@@ -813,7 +901,7 @@ export async function seedAllLocalDataToSupabase(
         amount: es.amount,
         description: es.description || null,
       }));
-      await client.from('external_sales').upsert(saleRows);
+      await writeRows('external_sales', saleRows);
       counts.externalSales = saleRows.length;
     }
 
@@ -826,16 +914,26 @@ export async function seedAllLocalDataToSupabase(
         amount: pp.amount,
         booking_reference: pp.bookingReference || null,
       }));
-      await client.from('platform_payments').upsert(paymentRows);
+      await writeRows('platform_payments', paymentRows);
       counts.platformPayments = paymentRows.length;
+    }
+
+    if (data.utilityCategories.length > 0) {
+      await writeRows('utility_categories', data.utilityCategories.map(name => ({ name })));
+      counts.utilityCategories = data.utilityCategories.length;
+    }
+
+    if (data.paymentTypes.length > 0) {
+      await writeRows('payment_types', data.paymentTypes);
+      counts.paymentTypes = data.paymentTypes.length;
     }
 
     // 18. Admin Master Password
     if (data.adminMasterPassword) {
-      await client.from('system_config').upsert({
+      await writeRows('system_config', [{
         key: 'admin_master_password',
         value: data.adminMasterPassword,
-      });
+      }]);
       counts.systemConfig = 1;
     }
 

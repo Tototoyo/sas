@@ -5,10 +5,11 @@ import UtilitiesManagement from './components/UtilitiesManagement';
 import RoomManagement from './components/RoomManagement';
 import { ActivitiesManagement } from './components/activities/ActivitiesManagement';
 import WalkInManagement from './components/WalkInManagement';
+import AssetManagement from './components/AssetManagement';
 import Modal from './components/Modal';
 import { getSupabaseConfig } from './lib/supabase';
 import { fetchAllFromSupabase, syncEntityToSupabase, deleteEntityFromSupabase, AllHostelData } from './services/supabaseService';
-import type { Staff, Shift, Task, UtilityRecord, Room, Bed, Absence, Activity, SpeedBoatTrip, Booking, Extra, SalaryAdvance, Bonus, TaxiBoatOption, ExternalSale, PlatformPayment, WalkInGuest, AccommodationBooking, PaymentType } from './types';
+import type { Staff, Shift, Task, UtilityRecord, Room, Bed, Absence, Activity, SpeedBoatTrip, Booking, Extra, SalaryAdvance, Bonus, TaxiBoatOption, ExternalSale, PlatformPayment, WalkInGuest, AccommodationBooking, PaymentType, Asset } from './types';
 import { EntityCondition, TaskStatus, BedStatus, Role, PaymentStatus } from './types';
 import { KeyIcon, LockClosedIcon, ShieldCheckIcon, ArrowRightOnRectangleIcon, EyeIcon, EyeSlashIcon, UserCircleIcon, CircleStackIcon } from './constants';
 
@@ -219,7 +220,7 @@ MOCK_ROOMS_DATA[14].beds[0].status = BedStatus['Needs Cleaning'];
 MOCK_ROOMS_DATA[15].beds[6].status = BedStatus['Needs Cleaning'];
 // End Mock Data
 
-type View = 'rooms' | 'staff' | 'utilities' | 'activities' | 'booking';
+type View = 'rooms' | 'staff' | 'utilities' | 'activities' | 'booking' | 'assets';
 
 const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<View>('activities');
@@ -277,10 +278,6 @@ const App: React.FC = () => {
     }
     return MOCK_STAFF_DATA;
   });
-
-  useEffect(() => {
-    localStorage.setItem('hideaway_staff_data', JSON.stringify(staff));
-  }, [staff]);
 
   // Modal state for Admin Master Password Control
   const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
@@ -354,7 +351,7 @@ const App: React.FC = () => {
     setStaffInputPassword('');
   };
 
-  const handleChangeMasterPassword = (e: React.FormEvent) => {
+  const handleChangeMasterPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setChangePasswordError('');
     setChangePasswordSuccess('');
@@ -372,12 +369,16 @@ const App: React.FC = () => {
       return;
     }
 
-    setAdminMasterPassword(newPasswordInput);
-    localStorage.setItem('hideaway_master_password', newPasswordInput);
-    syncEntityToSupabase('system_config', {
+    const saved = await syncEntityToSupabase('system_config', {
       key: 'admin_master_password',
       value: JSON.stringify(newPasswordInput),
     });
+    if (!saved) {
+      setChangePasswordError('Could not save the new password to Supabase. Please retry after checking the database connection.');
+      return;
+    }
+    setAdminMasterPassword(newPasswordInput);
+    localStorage.setItem('hideaway_master_password', newPasswordInput);
     setChangePasswordSuccess('Master Admin Password successfully updated and synced to Supabase!');
     setTimeout(() => {
       setIsChangePasswordModalOpen(false);
@@ -393,6 +394,7 @@ const App: React.FC = () => {
   const [utilityRecords, setUtilityRecords] = useState<UtilityRecord[]>(MOCK_UTILITIES_DATA);
   const [utilityCategories, setUtilityCategories] = useState<string[]>(MOCK_UTILITY_CATEGORIES);
   const [rooms, setRooms] = useState<Room[]>(MOCK_ROOMS_DATA);
+  const [assets, setAssets] = useState<Asset[]>([]);
   const [absences, setAbsences] = useState<Absence[]>(MOCK_ABSENCES_DATA);
   const [salaryAdvances, setSalaryAdvances] = useState<SalaryAdvance[]>(MOCK_SALARY_ADVANCES_DATA);
   const [bonuses, setBonuses] = useState<Bonus[]>(MOCK_BONUSES_DATA);
@@ -409,38 +411,62 @@ const App: React.FC = () => {
 
   // Supabase Auto-hydration (reads Vercel env vars in background)
   const [supabaseConfig, setSupabaseConfig] = useState(getSupabaseConfig());
-  const [isSupabaseLoading, setIsSupabaseLoading] = useState(false);
+  const [isSupabaseLoading, setIsSupabaseLoading] = useState(() => getSupabaseConfig().isConfigured);
+  const [supabaseLoadError, setSupabaseLoadError] = useState<string | null>(null);
+  const [supabaseSyncError, setSupabaseSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseLoading && !supabaseLoadError) {
+      localStorage.setItem('hideaway_staff_data', JSON.stringify(staff));
+    }
+  }, [staff, isSupabaseLoading, supabaseLoadError]);
+
+  useEffect(() => {
+    const handleSyncError = (event: Event) => {
+      setSupabaseSyncError((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener('supabase-sync-error', handleSyncError);
+    return () => window.removeEventListener('supabase-sync-error', handleSyncError);
+  }, []);
 
   const refreshFromSupabase = async () => {
     const conf = getSupabaseConfig();
     setSupabaseConfig(conf);
-    if (!conf.isConfigured) return;
+    if (!conf.isConfigured) {
+      setIsSupabaseLoading(false);
+      return;
+    }
 
     setIsSupabaseLoading(true);
+    setSupabaseLoadError(null);
     try {
       const data = await fetchAllFromSupabase();
       if (data) {
-        if (data.staff && data.staff.length > 0) setStaff(data.staff);
-        if (data.shifts && data.shifts.length > 0) setShifts(data.shifts);
-        if (data.tasks && data.tasks.length > 0) setTasks(data.tasks);
-        if (data.absences && data.absences.length > 0) setAbsences(data.absences);
-        if (data.salaryAdvances && data.salaryAdvances.length > 0) setSalaryAdvances(data.salaryAdvances);
-        if (data.bonuses && data.bonuses.length > 0) setBonuses(data.bonuses);
-        if (data.rooms && data.rooms.length > 0) setRooms(data.rooms);
-        if (data.walkInGuests && data.walkInGuests.length > 0) setWalkInGuests(data.walkInGuests);
-        if (data.accommodationBookings && data.accommodationBookings.length > 0) setAccommodationBookings(data.accommodationBookings);
-        if (data.activities && data.activities.length > 0) setActivities(data.activities);
-        if (data.speedBoatTrips && data.speedBoatTrips.length > 0) setSpeedBoatTrips(data.speedBoatTrips);
-        if (data.taxiBoatOptions && data.taxiBoatOptions.length > 0) setTaxiBoatOptions(data.taxiBoatOptions);
-        if (data.extras && data.extras.length > 0) setExtras(data.extras);
-        if (data.bookings && data.bookings.length > 0) setBookings(data.bookings);
-        if (data.utilityRecords && data.utilityRecords.length > 0) setUtilityRecords(data.utilityRecords);
-        if (data.externalSales && data.externalSales.length > 0) setExternalSales(data.externalSales);
-        if (data.platformPayments && data.platformPayments.length > 0) setPlatformPayments(data.platformPayments);
+        setStaff(data.staff || []);
+        setShifts(data.shifts || []);
+        setTasks(data.tasks || []);
+        setAbsences(data.absences || []);
+        setSalaryAdvances(data.salaryAdvances || []);
+        setBonuses(data.bonuses || []);
+        setRooms(data.rooms || []);
+        setAssets(data.assets || []);
+        setWalkInGuests(data.walkInGuests || []);
+        setAccommodationBookings(data.accommodationBookings || []);
+        setActivities(data.activities || []);
+        setSpeedBoatTrips(data.speedBoatTrips || []);
+        setTaxiBoatOptions(data.taxiBoatOptions || []);
+        setExtras(data.extras || []);
+        setBookings(data.bookings || []);
+        setUtilityRecords(data.utilityRecords || []);
+        setExternalSales(data.externalSales || []);
+        setPlatformPayments(data.platformPayments || []);
+        setUtilityCategories(data.utilityCategories || []);
+        setPaymentTypes(data.paymentTypes || []);
         if (data.adminMasterPassword) setAdminMasterPassword(data.adminMasterPassword);
       }
     } catch (err) {
       console.warn('Initial Supabase fetch error:', err);
+      setSupabaseLoadError(err instanceof Error ? err.message : 'Could not load data from Supabase.');
     } finally {
       setIsSupabaseLoading(false);
     }
@@ -458,6 +484,7 @@ const App: React.FC = () => {
     salaryAdvances,
     bonuses,
     rooms,
+    assets,
     walkInGuests,
     accommodationBookings,
     activities,
@@ -466,14 +493,16 @@ const App: React.FC = () => {
     extras,
     bookings,
     utilityRecords,
+    utilityCategories,
+    paymentTypes,
     externalSales,
     platformPayments,
     adminMasterPassword,
   }), [
-    staff, shifts, tasks, absences, salaryAdvances, bonuses, rooms,
+    staff, shifts, tasks, absences, salaryAdvances, bonuses, rooms, assets,
     walkInGuests, accommodationBookings, activities, speedBoatTrips,
     taxiBoatOptions, extras, bookings, utilityRecords, externalSales,
-    platformPayments, adminMasterPassword,
+    platformPayments, utilityCategories, paymentTypes, adminMasterPassword,
   ]);
 
   // Helper for ID generation
@@ -793,11 +822,13 @@ const App: React.FC = () => {
   const handleAddUtilityCategory = (newCategory: string) => {
     if (newCategory && !utilityCategories.map(c => c.toLowerCase()).includes(newCategory.toLowerCase())) {
         setUtilityCategories(prev => [...prev, newCategory].sort());
+        syncEntityToSupabase('utility_categories', { name: newCategory });
     }
   };
 
   const handleDeleteUtilityCategory = (categoryToDelete: string) => {
       setUtilityCategories(prev => prev.filter(c => c !== categoryToDelete));
+      deleteEntityFromSupabase('utility_categories', categoryToDelete, 'name');
   };
 
   // CRUD Handlers for Rooms
@@ -827,6 +858,40 @@ const App: React.FC = () => {
   const handleDeleteRoom = (roomId: string) => {
     setRooms(prev => prev.filter(r => r.id !== roomId));
     deleteEntityFromSupabase('rooms', roomId);
+  };
+
+  const handleAddAsset = (newAsset: Omit<Asset, 'id'>) => {
+    const created: Asset = { ...newAsset, id: generateId() };
+    setAssets(prev => [...prev, created]);
+    syncEntityToSupabase('assets', {
+      id: created.id,
+      name: created.name,
+      type: created.type,
+      location: created.location,
+      purchase_date: created.purchaseDate,
+      warranty: created.warranty || null,
+      supplier: created.supplier,
+      condition: created.condition,
+    });
+  };
+
+  const handleUpdateAsset = (updatedAsset: Asset) => {
+    setAssets(prev => prev.map(asset => asset.id === updatedAsset.id ? updatedAsset : asset));
+    syncEntityToSupabase('assets', {
+      id: updatedAsset.id,
+      name: updatedAsset.name,
+      type: updatedAsset.type,
+      location: updatedAsset.location,
+      purchase_date: updatedAsset.purchaseDate,
+      warranty: updatedAsset.warranty || null,
+      supplier: updatedAsset.supplier,
+      condition: updatedAsset.condition,
+    });
+  };
+
+  const handleDeleteAsset = (assetId: string) => {
+    setAssets(prev => prev.filter(asset => asset.id !== assetId));
+    deleteEntityFromSupabase('assets', assetId);
   };
   
   // CRUD Handlers for Absences
@@ -1167,9 +1232,19 @@ const App: React.FC = () => {
   };
   
   // CRUD Handlers for Payment Types
-  const handleAddPaymentType = (newType: Omit<PaymentType, 'id'>) => setPaymentTypes([...paymentTypes, { ...newType, id: generateId() }]);
-  const handleUpdatePaymentType = (updatedType: PaymentType) => setPaymentTypes(paymentTypes.map(p => p.id === updatedType.id ? updatedType : p));
-  const handleDeletePaymentType = (typeId: string) => setPaymentTypes(paymentTypes.filter(p => p.id !== typeId));
+  const handleAddPaymentType = (newType: Omit<PaymentType, 'id'>) => {
+    const created = { ...newType, id: generateId() };
+    setPaymentTypes(prev => [...prev, created]);
+    syncEntityToSupabase('payment_types', created);
+  };
+  const handleUpdatePaymentType = (updatedType: PaymentType) => {
+    setPaymentTypes(prev => prev.map(p => p.id === updatedType.id ? updatedType : p));
+    syncEntityToSupabase('payment_types', updatedType);
+  };
+  const handleDeletePaymentType = (typeId: string) => {
+    setPaymentTypes(prev => prev.filter(p => p.id !== typeId));
+    deleteEntityFromSupabase('payment_types', typeId);
+  };
 
   const TABS: { id: View; label: string }[] = [
     { id: 'rooms', label: 'Rooms & Beds' },
@@ -1177,6 +1252,7 @@ const App: React.FC = () => {
     { id: 'staff', label: 'Staff & HR' },
     { id: 'utilities', label: 'Utilities' },
     { id: 'activities', label: 'Activities' },
+    { id: 'assets', label: 'Asset Inventory' },
   ];
   
   const visibleTabs = useMemo(() => {
@@ -1297,15 +1373,50 @@ const App: React.FC = () => {
                     onDeletePaymentType={handleDeletePaymentType}
                     currentUserRole={currentUserRole}
                  />;
+      case 'assets':
+        return currentUserRole === Role.Admin ? (
+          <AssetManagement assets={assets} onAddAsset={handleAddAsset} onUpdateAsset={handleUpdateAsset} onDeleteAsset={handleDeleteAsset} />
+        ) : null;
       default:
         return null;
     }
   };
 
+  if (supabaseConfig.isConfigured && isSupabaseLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="rounded-xl border border-blue-200 bg-white p-6 text-center shadow-sm">
+          <p className="font-semibold text-slate-800">Loading hostel data</p>
+          <p className="mt-1 text-sm text-slate-500">Connecting to Supabase…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (supabaseConfig.isConfigured && supabaseLoadError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="max-w-lg rounded-xl border border-red-200 bg-white p-6 shadow-sm">
+          <p className="font-semibold text-red-800">Could not load hostel data</p>
+          <p className="mt-2 text-sm text-slate-700">{supabaseLoadError}</p>
+          <p className="mt-2 text-sm text-slate-500">The app is paused so demo defaults cannot be mistaken for your saved database records.</p>
+          <button type="button" onClick={refreshFromSupabase} className="mt-4 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Retry connection</button>
+        </div>
+      </div>
+    );
+  }
+
   // If no user is logged in, display the Secure Login Portal
   if (!currentSession) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 flex flex-col justify-center items-center px-4 py-12">
+        {(isSupabaseLoading || supabaseLoadError || supabaseSyncError) && (
+          <div className="w-full max-w-md mb-4 space-y-2">
+            {isSupabaseLoading && <div className="rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-800">Loading data from Supabase…</div>}
+            {supabaseLoadError && <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">Database load failed: {supabaseLoadError}</div>}
+            {supabaseSyncError && <button type="button" onClick={() => setSupabaseSyncError(null)} className="w-full rounded-lg bg-amber-50 px-4 py-3 text-left text-sm text-amber-900">{supabaseSyncError} (dismiss)</button>}
+          </div>
+        )}
         <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-100">
           {/* Header */}
           <div className="bg-gradient-to-r from-blue-700 to-indigo-800 px-6 py-8 text-center text-white relative">
@@ -1577,6 +1688,14 @@ const App: React.FC = () => {
             </nav>
         </div>
       </header>
+
+      {(isSupabaseLoading || supabaseLoadError || supabaseSyncError) && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-2">
+          {isSupabaseLoading && <div className="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800">Loading data from Supabase…</div>}
+          {supabaseLoadError && <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800">Database load failed: {supabaseLoadError}. Data shown may be incomplete or from the demo defaults.</div>}
+          {supabaseSyncError && <button type="button" onClick={() => setSupabaseSyncError(null)} className="w-full rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-left text-sm text-amber-900">{supabaseSyncError} (dismiss)</button>}
+        </div>
+      )}
 
       {/* Admin Master Password Management Modal */}
       <Modal
