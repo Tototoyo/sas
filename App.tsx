@@ -8,7 +8,7 @@ import WalkInManagement from './components/WalkInManagement';
 import AssetManagement from './components/AssetManagement';
 import Modal from './components/Modal';
 import { getSupabaseConfig } from './lib/supabase';
-import { fetchAllFromSupabase, syncEntityToSupabase, deleteEntityFromSupabase, authenticateAdmin, authenticateStaff, restoreBackendSession, logoutBackendSession, AllHostelData } from './services/supabaseService';
+import { fetchAllFromSupabase, syncEntityToSupabase, deleteEntityFromSupabase, authenticateAdmin, authenticateStaff, restoreBackendSession, logoutBackendSession, setDemoMode, AllHostelData } from './services/supabaseService';
 import type { Staff, Shift, Task, UtilityRecord, Room, Bed, Absence, Activity, SpeedBoatTrip, Booking, Extra, SalaryAdvance, Bonus, TaxiBoatOption, ExternalSale, PlatformPayment, WalkInGuest, AccommodationBooking, PaymentType, Asset } from './types';
 import { EntityCondition, TaskStatus, BedStatus, Role, PaymentStatus } from './types';
 import { KeyIcon, LockClosedIcon, ShieldCheckIcon, ArrowRightOnRectangleIcon, EyeIcon, EyeSlashIcon, UserCircleIcon, CircleStackIcon } from './constants';
@@ -19,6 +19,7 @@ export interface AuthSession {
   staffId?: string;
   staffName?: string;
   isMasterAdmin?: boolean;
+  isDemo?: boolean;
 }
 
 // Mock Data
@@ -242,7 +243,10 @@ const App: React.FC = () => {
     localStorage.removeItem('hideaway_logged_out');
     let active = true;
     restoreBackendSession().then(session => {
-      if (active && session) setCurrentSession(session as AuthSession);
+      if (active && session) {
+        setDemoMode(false);
+        setCurrentSession(session as AuthSession);
+      }
     }).finally(() => {
       if (active) setIsSessionLoading(false);
     });
@@ -278,7 +282,13 @@ const App: React.FC = () => {
   const [loginError, setLoginError] = useState('');
 
   const handleLogout = async () => {
+    if (currentSession?.isDemo) {
+      setDemoMode(false);
+      window.location.reload();
+      return;
+    }
     try { await logoutBackendSession(); } catch (error) { console.warn('Logout request failed:', error); }
+    setDemoMode(false);
     setCurrentSession(null);
     setAdminInputPassword('');
     setStaffInputUser('');
@@ -291,6 +301,7 @@ const App: React.FC = () => {
     setLoginError('');
     try {
       const result = await authenticateAdmin(adminInputPassword);
+      setDemoMode(false);
       setCurrentSession(result.session as AuthSession);
       setAdminInputPassword('');
     } catch (error: any) {
@@ -303,12 +314,25 @@ const App: React.FC = () => {
     setLoginError('');
     try {
       const result = await authenticateStaff(staffInputUser, staffInputPassword);
+      setDemoMode(false);
       setCurrentSession(result.session as AuthSession);
       setStaffInputUser('');
       setStaffInputPassword('');
     } catch (error: any) {
       setLoginError(error?.message || 'Invalid staff login ID or password.');
     }
+  };
+
+  const handleDemoAdminLogin = () => {
+    setLoginError('');
+    setDemoMode(true);
+    setCurrentSession({
+      role: Role.Admin,
+      username: 'demo-admin',
+      staffName: 'Demo Administrator',
+      isMasterAdmin: false,
+      isDemo: true,
+    });
   };
 
   const handleChangeMasterPassword = async (e: React.FormEvent) => {
@@ -383,6 +407,7 @@ const App: React.FC = () => {
   }, []);
 
   const refreshFromSupabase = async () => {
+    if (currentSession?.isDemo) return;
     const conf = getSupabaseConfig();
     setSupabaseConfig(conf);
     if (!conf.isConfigured) {
@@ -464,7 +489,7 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!isSessionLoading && currentSession) refreshFromSupabase();
+    if (!isSessionLoading && currentSession && !currentSession.isDemo) refreshFromSupabase();
   }, [isSessionLoading, currentSession]);
 
   const allCurrentData: AllHostelData = useMemo(() => ({
@@ -1560,6 +1585,16 @@ const App: React.FC = () => {
 
               </form>
             )}
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={handleDemoAdminLogin}
+                className="w-full rounded-md border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Enter as Demo Admin
+              </button>
+              <p className="mt-2 text-center text-xs text-slate-500">Uses sample data. Changes are not saved.</p>
+            </div>
           </div>
         </div>
 
@@ -1572,6 +1607,11 @@ const App: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen font-sans">
+      {currentSession.isDemo && (
+        <div className="bg-amber-100 px-4 py-2 text-center text-sm font-semibold text-amber-900">
+          Demo Admin — sample data only; changes are not saved.
+        </div>
+      )}
       <header className="bg-white shadow-sm sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center py-3.5 gap-3 border-b border-slate-100">
@@ -1607,7 +1647,7 @@ const App: React.FC = () => {
                     </div>
 
                     {/* Admin Master Password Control Button */}
-                    {currentUserRole === Role.Admin && (
+                    {currentUserRole === Role.Admin && !currentSession.isDemo && (
                       <button
                         type="button"
                         onClick={() => {

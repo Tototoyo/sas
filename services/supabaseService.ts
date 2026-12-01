@@ -33,6 +33,12 @@ async function apiRequest<T>(path: string, method = 'GET', body?: unknown): Prom
   return payload as T;
 }
 
+let demoMode = false;
+
+export function setDemoMode(enabled: boolean) {
+  demoMode = enabled;
+}
+
 export async function restoreBackendSession() {
   try {
     const result = await apiRequest<{ session: any }>('/api/auth');
@@ -592,6 +598,7 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
  * Background entity upsert to Supabase
  */
 export async function syncEntityToSupabase(tableName: string, record: Record<string, any>): Promise<boolean> {
+  if (demoMode) return true;
   try {
     await apiRequest('/api/hostel', 'POST', { action: 'upsert', tableName, record });
     return true;
@@ -619,6 +626,7 @@ export async function syncEntityToSupabase(tableName: string, record: Record<str
  * Background entity deletion from Supabase
  */
 export async function deleteEntityFromSupabase(tableName: string, id: string, keyColumn = 'id'): Promise<boolean> {
+  if (demoMode) return true;
   try {
     await apiRequest('/api/hostel', 'POST', { action: 'delete', tableName, id, keyColumn });
     return true;
