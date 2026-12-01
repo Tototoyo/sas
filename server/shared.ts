@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface AppSession {
@@ -43,10 +43,16 @@ export function getServiceClient(): SupabaseClient {
   return createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-function sessionSecret(): string {
-  const secret = process.env.APP_SESSION_SECRET;
-  if (!secret || secret.length < 32) throw new Error('APP_SESSION_SECRET must be a random value of at least 32 characters.');
-  return secret;
+function sessionSecret(): Buffer {
+  const override = process.env.APP_SESSION_SECRET;
+  if (override) {
+    if (override.length < 32) throw new Error('APP_SESSION_SECRET must be at least 32 characters.');
+    return Buffer.from(override);
+  }
+
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey || serviceKey.length < 32) throw new Error('SUPABASE_SERVICE_ROLE_KEY is required to sign app sessions.');
+  return Buffer.from(hkdfSync('sha256', serviceKey, 'hideaway-session-cookie', 'internal-app-session-v1', 32));
 }
 
 function sign(payload: string): string {

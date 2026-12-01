@@ -19,13 +19,12 @@ In Vercel Project Settings → Environment Variables, add the following for Prod
 
 - `VITE_SUPABASE_URL`: your Supabase project URL
 - `SUPABASE_SERVICE_ROLE_KEY`: the Supabase `service_role` key (server only; never use a `VITE_` prefix)
-- `APP_SESSION_SECRET`: a unique random value with at least 32 characters
 
 Redeploy after setting the variables. Do not add an anon write policy to fix RLS errors; the app authenticates staff/admin sessions before the server API writes data.
 
 ## Local development
 
-Create `.env.local` with the same three values, then run:
+Create `.env.local` with the same two values, then run:
 
 ```sh
 npm install
