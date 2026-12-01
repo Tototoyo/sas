@@ -227,13 +227,24 @@ CREATE TABLE IF NOT EXISTS platform_payments (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- The current app authenticates in the browser and reaches Supabase as anon.
--- Permit the app's accommodation booking CRUD until Supabase Auth is integrated.
-ALTER TABLE public.accommodation_bookings ENABLE ROW LEVEL SECURITY;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.accommodation_bookings TO anon, authenticated;
-DROP POLICY IF EXISTS hideaway_accommodation_app_access ON public.accommodation_bookings;
-CREATE POLICY hideaway_accommodation_app_access
-ON public.accommodation_bookings
-FOR ALL TO anon, authenticated
-USING (true)
-WITH CHECK (true);
+-- All app reads and writes go through authenticated Vercel API functions.
+-- Keep browser roles out of these application tables; the API uses a server-only
+-- Supabase service key and verifies the signed internal app session.
+DO $$
+DECLARE table_name TEXT;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY[
+    'system_config','staff_members','staff_bonuses','staff_advances','staff_absences',
+    'staff_tasks','staff_shifts','rooms','assets','beds','walk_in_guests',
+    'accommodation_bookings','activities','speedboat_trips','taxi_boat_options',
+    'extras','activity_bookings','utility_records','utility_categories','payment_types',
+    'external_sales','platform_payments'
+  ] LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', table_name);
+  END LOOP;
+END $$;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('hideaway-private-media', 'hideaway-private-media', false, 3145728)
+ON CONFLICT (id) DO UPDATE SET public = false, file_size_limit = EXCLUDED.file_size_limit;

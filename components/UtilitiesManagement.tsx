@@ -7,6 +7,7 @@ import { Role } from '../types';
 import Modal from './Modal';
 import SimpleBarChart from './SimpleBarChart';
 import { PlusIcon, EditIcon, TrashIcon, UtilityIcon, EyeIcon, CurrencyDollarIcon, CalendarDaysIcon, ChartPieIcon } from '../constants';
+import { imageFileToDataUrl } from '../services/imageUpload';
 
 // --- Form ---
 interface UtilityFormProps {
@@ -48,11 +49,9 @@ const UtilityForm: React.FC<UtilityFormProps> = ({ onSubmit, onClose, initialDat
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setBillImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      void imageFileToDataUrl(file)
+        .then(setBillImage)
+        .catch(error => window.alert(error instanceof Error ? error.message : 'Could not prepare this image.'));
     }
   };
 

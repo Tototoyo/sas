@@ -3,6 +3,7 @@ import type { SpeedBoatTrip, Staff, TaxiBoatOption, PaymentType, Booking } from 
 import { Role } from '../../types';
 import Modal from '../Modal';
 import { PlusIcon, EditIcon, TrashIcon } from '../../constants';
+import { imageFileToDataUrl } from '../../services/imageUpload';
 
 // Form for adding/editing SpeedBoatTrip
 interface SpeedBoatTripFormProps {
@@ -154,11 +155,9 @@ const PaymentFormFields: React.FC<{ paymentDetails: { method: string, receiptIma
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files[0]) {
           const file = e.target.files[0];
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            onPaymentChange({ ...paymentDetails, receiptImage: reader.result as string });
-          };
-          reader.readAsDataURL(file);
+          void imageFileToDataUrl(file)
+            .then(receiptImage => onPaymentChange({ ...paymentDetails, receiptImage }))
+            .catch(error => window.alert(error instanceof Error ? error.message : 'Could not prepare this image.'));
         }
     };
     return (

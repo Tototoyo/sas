@@ -1,4 +1,3 @@
-import { getSupabaseClient } from '../lib/supabase';
 import type {
   Staff,
   Shift,
@@ -20,6 +19,40 @@ import type {
   PlatformPayment,
   Asset,
 } from '../types';
+
+async function apiRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    credentials: 'include',
+    cache: 'no-store',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+  return payload as T;
+}
+
+export async function restoreBackendSession() {
+  try {
+    const result = await apiRequest<{ session: any }>('/api/auth');
+    return result.session;
+  } catch {
+    return null;
+  }
+}
+
+export async function authenticateAdmin(password: string) {
+  return apiRequest<{ session: any }>('/api/auth', 'POST', { mode: 'admin', password });
+}
+
+export async function authenticateStaff(username: string, password: string) {
+  return apiRequest<{ session: any }>('/api/auth', 'POST', { mode: 'staff', username, password });
+}
+
+export async function logoutBackendSession() {
+  await apiRequest('/api/auth', 'DELETE');
+}
 
 export interface AllHostelData {
   staff: Staff[];
@@ -274,87 +307,57 @@ CREATE TABLE IF NOT EXISTS platform_payments (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- The current app authenticates in the browser and reaches Supabase as anon.
--- Permit the app's accommodation booking CRUD until Supabase Auth is integrated.
-ALTER TABLE public.accommodation_bookings ENABLE ROW LEVEL SECURITY;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.accommodation_bookings TO anon, authenticated;
-DROP POLICY IF EXISTS hideaway_accommodation_app_access ON public.accommodation_bookings;
-CREATE POLICY hideaway_accommodation_app_access
-ON public.accommodation_bookings
-FOR ALL TO anon, authenticated
-USING (true)
-WITH CHECK (true);
+-- All app reads and writes go through authenticated Vercel API functions.
+-- Keep browser roles out of these application tables; the API uses a server-only
+-- Supabase service key and verifies the signed internal app session.
+DO $$
+DECLARE table_name TEXT;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY[
+    'system_config','staff_members','staff_bonuses','staff_advances','staff_absences',
+    'staff_tasks','staff_shifts','rooms','assets','beds','walk_in_guests',
+    'accommodation_bookings','activities','speedboat_trips','taxi_boat_options',
+    'extras','activity_bookings','utility_records','utility_categories','payment_types',
+    'external_sales','platform_payments'
+  ] LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', table_name);
+  END LOOP;
+END $$;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('hideaway-private-media', 'hideaway-private-media', false, 3145728)
+ON CONFLICT (id) DO UPDATE SET public = false, file_size_limit = EXCLUDED.file_size_limit;
 `;
 
 /**
  * Fetch all records from Supabase tables to hydrate application state.
  */
 export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | null> {
-  const client = getSupabaseClient();
-  if (!client) {
-    throw new Error('Supabase is configured but the client could not be initialized. Check the project URL and anon key.');
-  }
-
   try {
-    const [
-      staffRes,
-      shiftsRes,
-      tasksRes,
-      absencesRes,
-      advancesRes,
-      bonusesRes,
-      roomsRes,
-      assetsRes,
-      walkInRes,
-      accommodationRes,
-      activitiesRes,
-      speedboatRes,
-      taxiRes,
-      extrasRes,
-      bookingsRes,
-      utilitiesRes,
-      externalSalesRes,
-      platformPaymentsRes,
-      utilityCategoriesRes,
-      paymentTypesRes,
-      configRes,
-    ] = await Promise.all([
-      client.from('staff_members').select('*'),
-      client.from('staff_shifts').select('*'),
-      client.from('staff_tasks').select('*'),
-      client.from('staff_absences').select('*'),
-      client.from('staff_advances').select('*'),
-      client.from('staff_bonuses').select('*'),
-      client.from('rooms').select('*'),
-      client.from('assets').select('*'),
-      client.from('walk_in_guests').select('*'),
-      client.from('accommodation_bookings').select('*'),
-      client.from('activities').select('*'),
-      client.from('speedboat_trips').select('*'),
-      client.from('taxi_boat_options').select('*'),
-      client.from('extras').select('*'),
-      client.from('activity_bookings').select('*'),
-      client.from('utility_records').select('*'),
-      client.from('external_sales').select('*'),
-      client.from('platform_payments').select('*'),
-      client.from('utility_categories').select('*'),
-      client.from('payment_types').select('*'),
-      client.from('system_config').select('*'),
-    ]);
-
-    const queryResults = [
-      ['staff_members', staffRes], ['staff_shifts', shiftsRes], ['staff_tasks', tasksRes],
-      ['staff_absences', absencesRes], ['staff_advances', advancesRes], ['staff_bonuses', bonusesRes],
-      ['rooms', roomsRes], ['assets', assetsRes], ['walk_in_guests', walkInRes], ['accommodation_bookings', accommodationRes],
-      ['activities', activitiesRes], ['speedboat_trips', speedboatRes], ['taxi_boat_options', taxiRes],
-      ['extras', extrasRes], ['activity_bookings', bookingsRes], ['utility_records', utilitiesRes],
-      ['external_sales', externalSalesRes], ['platform_payments', platformPaymentsRes],
-      ['utility_categories', utilityCategoriesRes], ['payment_types', paymentTypesRes], ['system_config', configRes],
-    ] as const;
-    const failedQuery = queryResults.find(([, response]) => response.error);
-    if (failedQuery) {
-      throw new Error(`Could not load ${failedQuery[0]}: ${failedQuery[1].error?.message || 'Unknown database error'}`);
-    }
+    const { data: rows } = await apiRequest<{ data: Record<string, any[]> }>('/api/hostel');
+    const resultFor = (table: string) => ({ data: rows[table] || [], error: null });
+    const staffRes = resultFor('staff_members');
+    const shiftsRes = resultFor('staff_shifts');
+    const tasksRes = resultFor('staff_tasks');
+    const absencesRes = resultFor('staff_absences');
+    const advancesRes = resultFor('staff_advances');
+    const bonusesRes = resultFor('staff_bonuses');
+    const roomsRes = resultFor('rooms');
+    const assetsRes = resultFor('assets');
+    const walkInRes = resultFor('walk_in_guests');
+    const accommodationRes = resultFor('accommodation_bookings');
+    const activitiesRes = resultFor('activities');
+    const speedboatRes = resultFor('speedboat_trips');
+    const taxiRes = resultFor('taxi_boat_options');
+    const extrasRes = resultFor('extras');
+    const bookingsRes = resultFor('activity_bookings');
+    const utilitiesRes = resultFor('utility_records');
+    const externalSalesRes = resultFor('external_sales');
+    const platformPaymentsRes = resultFor('platform_payments');
+    const utilityCategoriesRes = resultFor('utility_categories');
+    const paymentTypesRes = resultFor('payment_types');
+    const configRes = resultFor('system_config');
 
     const result: Partial<AllHostelData> = {};
 
@@ -589,34 +592,25 @@ export async function fetchAllFromSupabase(): Promise<Partial<AllHostelData> | n
  * Background entity upsert to Supabase
  */
 export async function syncEntityToSupabase(tableName: string, record: Record<string, any>): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client) {
-    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: 'Supabase is not configured; this change was not saved to the database.' }));
-    return false;
-  }
-
   try {
-    const { error } = await client.from(tableName).upsert(record);
-    if (error) {
-      // If foreign key constraint failed (PostgreSQL 23503), retry without invalid foreign references
-      if (error.code === '23503') {
+    await apiRequest('/api/hostel', 'POST', { action: 'upsert', tableName, record });
+    return true;
+  } catch (error: any) {
+    // Preserve the old fallback for optional staff/room links if those records were removed.
+    if (String(error?.message || '').includes('foreign key constraint')) {
         const fallback = { ...record };
         if ('staff_id' in fallback) fallback.staff_id = null;
         if ('room_id' in fallback) fallback.room_id = null;
         if ('assigned_to' in fallback) fallback.assigned_to = null;
-        const retry = await client.from(tableName).upsert(fallback);
-        if (!retry.error) {
+        try {
+          await apiRequest('/api/hostel', 'POST', { action: 'upsert', tableName, record: fallback });
           return true;
+        } catch {
+          // Report the original error below.
         }
-      }
-      console.warn(`Supabase upsert to ${tableName} failed:`, error.message);
-      window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not save ${tableName}: ${error.message}` }));
-      return false;
     }
-    return true;
-  } catch (err) {
-    console.warn(`Supabase upsert error on ${tableName}:`, err);
-    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not save ${tableName}. Check your connection.` }));
+    console.warn(`Supabase upsert to ${tableName} failed:`, error);
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not save ${tableName}: ${error?.message || 'Server error.'}` }));
     return false;
   }
 }
@@ -625,23 +619,12 @@ export async function syncEntityToSupabase(tableName: string, record: Record<str
  * Background entity deletion from Supabase
  */
 export async function deleteEntityFromSupabase(tableName: string, id: string, keyColumn = 'id'): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client) {
-    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: 'Supabase is not configured; this deletion was not saved to the database.' }));
-    return false;
-  }
-
   try {
-    const { error } = await client.from(tableName).delete().eq(keyColumn, id);
-    if (error) {
-      console.warn(`Supabase delete from ${tableName} failed:`, error.message);
-      window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not delete from ${tableName}: ${error.message}` }));
-      return false;
-    }
+    await apiRequest('/api/hostel', 'POST', { action: 'delete', tableName, id, keyColumn });
     return true;
-  } catch (err) {
-    console.warn(`Supabase delete error on ${tableName}:`, err);
-    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not delete from ${tableName}. Check your connection.` }));
+  } catch (error: any) {
+    console.warn(`Supabase delete from ${tableName} failed:`, error);
+    window.dispatchEvent(new CustomEvent('supabase-sync-error', { detail: `Could not delete from ${tableName}: ${error?.message || 'Server error.'}` }));
     return false;
   }
 }
@@ -652,16 +635,10 @@ export async function deleteEntityFromSupabase(tableName: string, id: string, ke
 export async function seedAllLocalDataToSupabase(
   data: AllHostelData
 ): Promise<{ success: boolean; message: string; counts?: Record<string, number> }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { success: false, message: 'Supabase client is not connected. Please save URL & Key first.' };
-  }
-
   try {
     const counts: Record<string, number> = {};
     const writeRows = async (table: string, rows: Record<string, any>[]) => {
-      const { error } = await client.from(table).upsert(rows);
-      if (error) throw new Error(`${table} upload failed: ${error.message}`);
+      await apiRequest('/api/hostel', 'POST', { action: 'upsertMany', tableName: table, records: rows });
     };
 
     // 1. Staff Members

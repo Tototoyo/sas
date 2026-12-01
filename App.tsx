@@ -8,7 +8,7 @@ import WalkInManagement from './components/WalkInManagement';
 import AssetManagement from './components/AssetManagement';
 import Modal from './components/Modal';
 import { getSupabaseConfig } from './lib/supabase';
-import { fetchAllFromSupabase, syncEntityToSupabase, deleteEntityFromSupabase, AllHostelData } from './services/supabaseService';
+import { fetchAllFromSupabase, syncEntityToSupabase, deleteEntityFromSupabase, authenticateAdmin, authenticateStaff, restoreBackendSession, logoutBackendSession, AllHostelData } from './services/supabaseService';
 import type { Staff, Shift, Task, UtilityRecord, Room, Bed, Absence, Activity, SpeedBoatTrip, Booking, Extra, SalaryAdvance, Bonus, TaxiBoatOption, ExternalSale, PlatformPayment, WalkInGuest, AccommodationBooking, PaymentType, Asset } from './types';
 import { EntityCondition, TaskStatus, BedStatus, Role, PaymentStatus } from './types';
 import { KeyIcon, LockClosedIcon, ShieldCheckIcon, ArrowRightOnRectangleIcon, EyeIcon, EyeSlashIcon, UserCircleIcon, CircleStackIcon } from './constants';
@@ -227,54 +227,35 @@ const App: React.FC = () => {
 
   // Master Admin Password state (defaults to 'admin888', configurable by Admin)
   const [adminMasterPassword, setAdminMasterPassword] = useState<string>(() => {
-    return localStorage.getItem('hideaway_master_password') || 'admin888';
+    return 'admin888';
   });
 
-  // Current logged in session (null = logged out)
-  const [currentSession, setCurrentSession] = useState<AuthSession | null>(() => {
-    const isLoggedOut = localStorage.getItem('hideaway_logged_out');
-    if (isLoggedOut === 'true') {
-      return null;
-    }
-    const saved = localStorage.getItem('hideaway_auth_session');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    return {
-      role: Role.Admin,
-      username: 'admin',
-      staffName: 'Master Admin',
-      isMasterAdmin: true,
-    };
-  });
+  // The server validates credentials and stores the signed session in an HttpOnly cookie.
+  const [currentSession, setCurrentSession] = useState<AuthSession | null>(null);
+  const [isSessionLoading, setIsSessionLoading] = useState(true);
 
   // Role derived directly from active session
   const currentUserRole: Role = currentSession?.role || Role.Staff;
 
-  // Persist session state
   useEffect(() => {
-    if (currentSession) {
-      localStorage.setItem('hideaway_auth_session', JSON.stringify(currentSession));
-      localStorage.removeItem('hideaway_logged_out');
-    } else {
-      localStorage.removeItem('hideaway_auth_session');
-      localStorage.setItem('hideaway_logged_out', 'true');
-    }
-  }, [currentSession]);
+    localStorage.removeItem('hideaway_auth_session');
+    localStorage.removeItem('hideaway_logged_out');
+    let active = true;
+    restoreBackendSession().then(session => {
+      if (active && session) setCurrentSession(session as AuthSession);
+    }).finally(() => {
+      if (active) setIsSessionLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
 
-  // State Management with localStorage persistence for staff (including credentials)
   const [staff, setStaff] = useState<Staff[]>(() => {
-    const saved = localStorage.getItem('hideaway_staff_data');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
-      }
+    try {
+      const saved = localStorage.getItem('hideaway_staff_data');
+      const parsed = saved ? JSON.parse(saved) : null;
+      if (Array.isArray(parsed)) return parsed;
+    } catch (error) {
+      console.warn('Could not read locally cached staff records:', error);
     }
     return MOCK_STAFF_DATA;
   });
@@ -296,7 +277,8 @@ const App: React.FC = () => {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await logoutBackendSession(); } catch (error) { console.warn('Logout request failed:', error); }
     setCurrentSession(null);
     setAdminInputPassword('');
     setStaffInputUser('');
@@ -304,51 +286,29 @@ const App: React.FC = () => {
     setLoginError('');
   };
 
-  const handleAdminLogin = (e: React.FormEvent) => {
+  const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    if (adminInputPassword === adminMasterPassword) {
-      setCurrentSession({
-        role: Role.Admin,
-        username: 'admin',
-        staffName: 'Master Admin',
-        isMasterAdmin: true,
-      });
+    try {
+      const result = await authenticateAdmin(adminInputPassword);
+      setCurrentSession(result.session as AuthSession);
       setAdminInputPassword('');
-    } else {
-      setLoginError('Invalid Master Admin Password. Please try again.');
+    } catch (error: any) {
+      setLoginError(error?.message || 'Invalid Master Admin Password. Please try again.');
     }
   };
 
-  const handleStaffLogin = (e: React.FormEvent) => {
+  const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    const inputUserTrimmed = staffInputUser.trim().toLowerCase();
-    const matchedStaff = staff.find(s => 
-      (s.loginId && s.loginId.toLowerCase() === inputUserTrimmed) || 
-      (s.employeeId && s.employeeId.toLowerCase() === inputUserTrimmed)
-    );
-
-    if (!matchedStaff) {
-      setLoginError(`Staff member with Login ID or Employee ID "${staffInputUser}" not found.`);
-      return;
+    try {
+      const result = await authenticateStaff(staffInputUser, staffInputPassword);
+      setCurrentSession(result.session as AuthSession);
+      setStaffInputUser('');
+      setStaffInputPassword('');
+    } catch (error: any) {
+      setLoginError(error?.message || 'Invalid staff login ID or password.');
     }
-
-    const expectedPassword = matchedStaff.password || 'staff123';
-    if (staffInputPassword !== expectedPassword) {
-      setLoginError('Incorrect password for this staff member.');
-      return;
-    }
-
-    setCurrentSession({
-      role: matchedStaff.role,
-      username: matchedStaff.loginId || matchedStaff.employeeId,
-      staffId: matchedStaff.id,
-      staffName: matchedStaff.name,
-      isMasterAdmin: false,
-    });
-    setStaffInputUser('');
-    setStaffInputPassword('');
   };
 
   const handleChangeMasterPassword = async (e: React.FormEvent) => {
@@ -378,7 +338,6 @@ const App: React.FC = () => {
       return;
     }
     setAdminMasterPassword(newPasswordInput);
-    localStorage.setItem('hideaway_master_password', newPasswordInput);
     setChangePasswordSuccess('Master Admin Password successfully updated and synced to Supabase!');
     setTimeout(() => {
       setIsChangePasswordModalOpen(false);
@@ -411,15 +370,9 @@ const App: React.FC = () => {
 
   // Supabase Auto-hydration (reads Vercel env vars in background)
   const [supabaseConfig, setSupabaseConfig] = useState(getSupabaseConfig());
-  const [isSupabaseLoading, setIsSupabaseLoading] = useState(() => getSupabaseConfig().isConfigured);
+  const [isSupabaseLoading, setIsSupabaseLoading] = useState(false);
   const [supabaseLoadError, setSupabaseLoadError] = useState<string | null>(null);
   const [supabaseSyncError, setSupabaseSyncError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isSupabaseLoading && !supabaseLoadError) {
-      localStorage.setItem('hideaway_staff_data', JSON.stringify(staff));
-    }
-  }, [staff, isSupabaseLoading, supabaseLoadError]);
 
   useEffect(() => {
     const handleSyncError = (event: Event) => {
@@ -442,9 +395,45 @@ const App: React.FC = () => {
     try {
       const data = await fetchAllFromSupabase();
       if (data) {
+        const databaseStaff = data.staff || [];
+        let legacyStaff: Staff[] = [];
+        if (currentSession?.role === Role.Admin) {
+          try {
+            const saved = localStorage.getItem('hideaway_staff_data');
+            const parsed = saved ? JSON.parse(saved) : null;
+            if (Array.isArray(parsed)) legacyStaff = parsed;
+          } catch (error) {
+            console.warn('Could not read locally cached staff records:', error);
+          }
+
+          let migrationSucceeded = true;
+          for (const member of legacyStaff) {
+            const employeeId = member.employeeId || member.id;
+            const savedToDatabase = await syncEntityToSupabase('staff_members', {
+              id: member.id,
+              name: member.name,
+              role: member.role,
+              salary: member.salary || 0,
+              contact: member.contact || null,
+              employee_id: employeeId,
+              login_id: member.loginId || employeeId.toLowerCase(),
+              password: member.password || 'staff123',
+            });
+            if (!savedToDatabase) {
+              migrationSucceeded = false;
+              break;
+            }
+          }
+          if (migrationSucceeded && legacyStaff.length) localStorage.removeItem('hideaway_staff_data');
+          const mergedStaff = new Map(databaseStaff.map(member => [member.id, member]));
+          for (const member of legacyStaff) mergedStaff.set(member.id, member);
+          if (mergedStaff.size) setStaff([...mergedStaff.values()]);
+        } else if (databaseStaff.length) {
+          setStaff(databaseStaff);
+        }
+
         // Keep the app's built-in starting options when a table has not been
         // seeded yet. A non-empty Supabase table remains the source of truth.
-        if (data.staff?.length) setStaff(data.staff);
         if (data.shifts?.length) setShifts(data.shifts);
         if (data.tasks?.length) setTasks(data.tasks);
         if (data.absences?.length) setAbsences(data.absences);
@@ -475,8 +464,8 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
-    refreshFromSupabase();
-  }, []);
+    if (!isSessionLoading && currentSession) refreshFromSupabase();
+  }, [isSessionLoading, currentSession]);
 
   const allCurrentData: AllHostelData = useMemo(() => ({
     staff,
@@ -1384,7 +1373,17 @@ const App: React.FC = () => {
     }
   };
 
-  if (supabaseConfig.isConfigured && isSupabaseLoading) {
+  if (isSessionLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+          <p className="font-semibold text-slate-800">Checking your session…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentSession && supabaseConfig.isConfigured && isSupabaseLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
         <div className="rounded-xl border border-blue-200 bg-white p-6 text-center shadow-sm">
@@ -1395,7 +1394,7 @@ const App: React.FC = () => {
     );
   }
 
-  if (supabaseConfig.isConfigured && supabaseLoadError) {
+  if (currentSession && supabaseConfig.isConfigured && supabaseLoadError) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
         <div className="max-w-lg rounded-xl border border-red-200 bg-white p-6 shadow-sm">
@@ -1508,17 +1507,6 @@ const App: React.FC = () => {
                   <span>Enter as Admin</span>
                 </button>
 
-                {/* Demo Helper */}
-                <div className="mt-4 pt-4 border-t border-slate-100 text-center">
-                  <span className="text-xs text-slate-400">Quick Test: </span>
-                  <button
-                    type="button"
-                    onClick={() => { setAdminInputPassword(adminMasterPassword); }}
-                    className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold underline ml-1"
-                  >
-                    Use Master Password ({adminMasterPassword})
-                  </button>
-                </div>
               </form>
             ) : (
               <form onSubmit={handleStaffLogin} className="space-y-4">
@@ -1570,25 +1558,6 @@ const App: React.FC = () => {
                   <span>Log In to Staff Portal</span>
                 </button>
 
-                {/* Demo Helper chips */}
-                <div className="mt-4 pt-4 border-t border-slate-100">
-                  <p className="text-[11px] text-slate-400 text-center mb-2">Quick Test (Staff Accounts set by Admin):</p>
-                  <div className="flex flex-wrap gap-1.5 justify-center">
-                    {staff.filter(s => s.role === Role.Staff).slice(0, 2).map(s => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          setStaffInputUser(s.loginId || s.employeeId.toLowerCase());
-                          setStaffInputPassword(s.password || 'staff123');
-                        }}
-                        className="text-[11px] px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium border border-slate-200 transition-colors"
-                      >
-                        {s.name} ({s.loginId || s.employeeId.toLowerCase()})
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </form>
             )}
           </div>

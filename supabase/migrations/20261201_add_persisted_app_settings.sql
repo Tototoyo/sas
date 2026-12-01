@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS public.assets (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- This app currently uses a custom client-side login and the Supabase anon key.
--- Do not enable RLS here until the app has been migrated to Supabase Auth and
--- appropriate per-role policies have been implemented; doing so now would
--- block the app, while permissive anon policies would expose hostel data.
+-- Application access is handled by authenticated same-origin server API routes.
+-- The follow-up secure_app_tables_for_server_api migration enables RLS and
+-- removes browser-role grants after the app tables are present.
