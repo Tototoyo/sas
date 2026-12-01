@@ -226,3 +226,14 @@ CREATE TABLE IF NOT EXISTS platform_payments (
     booking_reference TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- The current app authenticates in the browser and reaches Supabase as anon.
+-- Permit the app's accommodation booking CRUD until Supabase Auth is integrated.
+ALTER TABLE public.accommodation_bookings ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.accommodation_bookings TO anon, authenticated;
+DROP POLICY IF EXISTS hideaway_accommodation_app_access ON public.accommodation_bookings;
+CREATE POLICY hideaway_accommodation_app_access
+ON public.accommodation_bookings
+FOR ALL TO anon, authenticated
+USING (true)
+WITH CHECK (true);
